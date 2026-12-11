@@ -33,7 +33,11 @@ if (config.autoSetup) {
     await applySchema(sql);
     console.log('[db] schema ready');
   } catch (err) {
-    console.error('[db] automatic schema setup failed:', err.message);
+    const detail =
+      err instanceof Error
+        ? `${err.code ? `${err.code}: ` : ''}${err.message || err.stack || err.name}`
+        : String(err);
+    console.error('[db] automatic schema setup failed:', detail);
     process.exit(1);
   }
 }
