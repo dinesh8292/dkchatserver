@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: dkchatserver
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev --no-audit --no-fund
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: AUTO_SETUP
+        value: "1"
+      - key: DBSSL
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
