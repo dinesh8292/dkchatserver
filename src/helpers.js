@@ -47,6 +47,10 @@ export const signToken = (user) =>
     expiresIn: config.tokenTtl,
   });
 
+export function normalizePhone(value) {
+  return String(value || '').replace(/\D/g, '');
+}
+
 export function fullUser(u) {
   if (!u) return null;
   return {
@@ -104,6 +108,7 @@ export function mapMessage(row) {
     senderId: row.sender_id,
     type: row.type,
     content: deleted ? null : row.content,
+    encrypted: Boolean(row.encrypted),
     mediaUrl: deleted ? null : row.media_url,
     mediaName: deleted ? null : row.media_name,
     mediaSize: deleted ? null : row.media_size,
@@ -129,6 +134,7 @@ export function mapMessage(row) {
           id: row.reply_id,
           content: row.reply_content,
           type: row.reply_type,
+          encrypted: Boolean(row.reply_encrypted),
           senderName: row.reply_sender_name,
         }
       : null,
@@ -164,6 +170,7 @@ export function mapChat(row) {
     avatarUrl: row.avatar_url,
     inviteCode: row.invite_code,
     isPublic: row.is_public,
+    isSecret: Boolean(row.is_secret),
     parentId: row.parent_id,
     createdBy: row.created_by,
     createdAt: row.created_at,
@@ -183,6 +190,7 @@ export function mapChat(row) {
           senderId: row.last_message_sender,
           type: row.last_message_type,
           content: row.last_message_deleted ? null : row.last_message_content,
+          encrypted: Boolean(row.last_message_encrypted),
           mediaName: row.last_message_name,
           createdAt: row.last_message_created_at,
           deletedForEveryone: row.last_message_deleted,

@@ -67,6 +67,38 @@ router.post(
     ];
     if (!allowedTypes.includes(type)) throw new HttpError(400, 'Invalid message type');
 
+    // Secret chats only carry opaque ciphertext. The server validates the
+    // envelope shape but can never read the plaintext.
+    if (chat.isSecret) {
+      if (type !== 'text') {
+        throw new HttpError(400, 'Secret chats only support text messages');
+      }
+      if (!body.encrypted) {
+        throw new HttpError(400, 'Secret chat messages must be encrypted');
+      }
+      if (
+        !body.content ||
+        typeof body.content !== 'string' ||
+        body.content.length > 6000
+      ) {
+        throw new HttpError(400, 'Encrypted message is too large');
+      }
+      let envelope;
+      try {
+        envelope = JSON.parse(body.content);
+      } catch {
+        throw new HttpError(400, 'Invalid encrypted message');
+      }
+      if (
+        envelope?.v !== 2 ||
+        !/^[0-9a-f]{48}$/.test(envelope.n || '') ||
+        !/^[0-9a-f]+$/.test(envelope.c || '') ||
+        !/^[0-9a-f]{64}$/.test(envelope.pk || '')
+      ) {
+        throw new HttpError(400, 'Invalid encrypted message');
+      }
+    }
+
     let content = cleanText(body.content);
     let mediaUrl = body.mediaUrl || null;
     let mediaName = body.mediaName || null;
@@ -123,15 +155,16 @@ router.post(
       const id = newId();
       await client.query(
         `INSERT INTO messages
-          (id, chat_id, sender_id, type, content, media_url, media_name, media_size,
+          (id, chat_id, sender_id, type, content, encrypted, media_url, media_name, media_size,
            mime_type, duration, latitude, longitude, reply_to, forwarded)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [
           id,
           chat.id,
           req.user.id,
           type,
           content || null,
+          Boolean(body.encrypted),
           mediaUrl,
           mediaName,
           mediaSize,
@@ -179,6 +212,9 @@ router.put(
       throw new HttpError(400, 'This message was deleted');
     if (!['text', 'location', 'contact'].includes(row.type))
       throw new HttpError(400, 'This message cannot be edited');
+    const parentChat = await getChatForUser(row.chat_id, req.user.id);
+    if (parentChat?.isSecret)
+      throw new HttpError(400, 'Messages in secret chats cannot be edited');
 
     const content = cleanText(req.body?.content);
     if (!content) throw new HttpError(400, 'Message cannot be empty');
@@ -382,6 +418,9 @@ router.post(
       if (!source) continue;
       if (!(await getMembership(source.chat_id, req.user.id))) continue;
       if (source.deleted_for_everyone) continue;
+      // Secret chats leave no copy behind: their ciphertext belongs to the two
+      // devices that share the key, so it cannot be forwarded anywhere.
+      if (source.encrypted) continue;
       const poll = (
         await query('SELECT * FROM polls WHERE message_id = $1', [messageId])
       ).rows[0];
@@ -389,6 +428,7 @@ router.post(
       for (const chatId of chatIds) {
         const chat = await getChatForUser(chatId, req.user.id);
         if (!chat || !canPost(chat.type, chat.role)) continue;
+        if (chat.isSecret) continue;
         const id = newId();
         await query(
           `INSERT INTO messages
@@ -441,6 +481,7 @@ router.get(
     const { rows } = await query(
       `${MESSAGE_SELECT}
        WHERE m.content LIKE $2
+         AND m.encrypted = 0
          AND EXISTS (SELECT 1 FROM chat_members cm WHERE cm.chat_id = m.chat_id AND cm.user_id = $1)
          AND NOT m.deleted_for_everyone
          AND NOT EXISTS (SELECT 1 FROM message_deletes d WHERE d.message_id = m.id AND d.user_id = $1)

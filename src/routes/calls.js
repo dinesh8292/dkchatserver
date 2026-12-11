@@ -16,7 +16,8 @@ router.get(
        FROM calls c
        LEFT JOIN users cu ON cu.id = c.caller_id
        LEFT JOIN users ce ON ce.id = c.callee_id
-       WHERE c.caller_id = $1 OR c.callee_id = $1
+       WHERE (c.caller_id = $1 OR c.callee_id = $1)
+         AND c.is_private = 0
        ORDER BY c.created_at DESC
        LIMIT 80`,
       [req.user.id]
@@ -57,18 +58,19 @@ router.get(
 router.post(
   '/',
   asyncHandler(async (req, res) => {
-    const { calleeId, chatId, type, status, duration } = req.body || {};
+    const { calleeId, chatId, type, status, duration, isPrivate } = req.body || {};
     if (!calleeId) throw new HttpError(400, 'calleeId required');
     const id = newId();
     await query(
-      `INSERT INTO calls (id, chat_id, caller_id, callee_id, type, status, duration)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      `INSERT INTO calls (id, chat_id, caller_id, callee_id, type, is_private, status, duration)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [
         id,
         chatId || null,
         req.user.id,
         calleeId,
         type === 'video' ? 'video' : 'voice',
+        Boolean(isPrivate),
         status || 'ended',
         Number(duration) || 0,
       ]

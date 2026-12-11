@@ -68,6 +68,35 @@ export async function ensureDatabase() {
 
 export const newId = () => crypto.randomUUID();
 
+/**
+ * Applies schema.sql and adds columns introduced after the first release.
+ * `CREATE TABLE IF NOT EXISTS` never touches existing tables, so upgrades to an
+ * existing database need these explicit, idempotent ALTERs.
+ */
+export async function applySchema(schemaSql) {
+  await ensureDatabase();
+  await pool.query(schemaSql);
+
+  const additions = [
+    ['users', 'public_key', 'ADD COLUMN public_key VARCHAR(120) NULL'],
+    ['messages', 'encrypted', 'ADD COLUMN encrypted TINYINT(1) NOT NULL DEFAULT 0'],
+    ['chats', 'is_secret', 'ADD COLUMN is_secret TINYINT(1) NOT NULL DEFAULT 0'],
+    ['calls', 'is_private', 'ADD COLUMN is_private TINYINT(1) NOT NULL DEFAULT 0'],
+  ];
+
+  for (const [table, column, ddl] of additions) {
+    const [rows] = await pool.query(
+      `SELECT 1 FROM information_schema.COLUMNS
+       WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+      [poolConfig.database, table, column]
+    );
+    if (!rows.length) {
+      console.log(`[db] adding ${table}.${column}`);
+      await pool.query(`ALTER TABLE \`${table}\` ${ddl}`);
+    }
+  }
+}
+
 const NOW_RE = /\bnow\s*\(\s*\)/gi;
 const PARAM_RE = /\$(\d+)/g;
 

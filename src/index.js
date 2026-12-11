@@ -8,7 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Server } from 'socket.io';
 import { config } from './config.js';
-import { ensureDatabase, pool } from './db.js';
+import { applySchema, pool } from './db.js';
 import { HttpError } from './helpers.js';
 import { attachSockets } from './sockets.js';
 import { uploadDir } from './routes/uploads.js';
@@ -29,9 +29,8 @@ const app = express();
 if (config.autoSetup) {
   try {
     const sql = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
-    await ensureDatabase();
     console.log(`[db] ensuring schema "${config.databaseName}" ...`);
-    await pool.query(sql);
+    await applySchema(sql);
     console.log('[db] schema ready');
   } catch (err) {
     console.error('[db] automatic schema setup failed:', err.message);

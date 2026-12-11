@@ -5,6 +5,7 @@ import {
   asyncHandler,
   fullUser,
   HttpError,
+  normalizePhone,
   signToken,
 } from '../helpers.js';
 import { requireAuth } from '../middleware/auth.js';
@@ -13,31 +14,79 @@ const router = Router();
 
 const USERNAME_RE = /^[a-z0-9._]{3,30}$/;
 
+function looksLikePhone(value) {
+  const text = String(value || '').trim();
+  return (
+    text.length > 0 &&
+    /^\+?[\d\s\-().]+$/.test(text) &&
+    normalizePhone(text).length >= 7
+  );
+}
+
+function usernameFromPhone(phone, name) {
+  const base = String(name || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '.')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 16);
+  return `${base || 'user'}.${String(phone).slice(-6)}`.slice(0, 30);
+}
+
 router.post(
   '/register',
   asyncHandler(async (req, res) => {
     let { username, name, phone, password } = req.body || {};
-    username = String(username || '').trim().toLowerCase();
     name = String(name || '').trim();
-    phone = String(phone || '').trim() || null;
+    username = String(username || '').trim().toLowerCase();
+    const phoneDigits = normalizePhone(phone);
+    const hasPhone = phoneDigits.length > 0;
 
-    if (!USERNAME_RE.test(username)) {
+    if (name.length < 2) throw new HttpError(400, 'Please enter your name');
+    if (hasPhone && !/^\d{7,15}$/.test(phoneDigits)) {
+      throw new HttpError(400, 'Enter a valid mobile number (7-15 digits)');
+    }
+    if (!hasPhone && !username) {
+      throw new HttpError(400, 'Enter your mobile number');
+    }
+    if (username && !USERNAME_RE.test(username)) {
       throw new HttpError(
         400,
         'Username must be 3-30 characters (letters, numbers, dot or underscore)'
       );
     }
-    if (name.length < 2) throw new HttpError(400, 'Please enter your name');
     if (!password || String(password).length < 6) {
       throw new HttpError(400, 'Password must be at least 6 characters');
     }
 
-    const existing = await query(
-      'SELECT id FROM users WHERE username = $1 OR ($2 IS NOT NULL AND phone = $2)',
-      [username, phone]
-    );
-    if (existing.rowCount) {
-      throw new HttpError(409, 'That username or phone number is already taken');
+    if (hasPhone) {
+      const taken = await query(
+        'SELECT id FROM users WHERE phone = $1 OR RIGHT(phone, 10) = RIGHT($1, 10) LIMIT 1',
+        [phoneDigits]
+      );
+      if (taken.rowCount) {
+        throw new HttpError(409, 'That mobile number is already registered');
+      }
+    }
+
+    if (!username) {
+      const base = usernameFromPhone(phoneDigits, name);
+      username = base;
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const taken = await query(
+          'SELECT id FROM users WHERE username = $1 LIMIT 1',
+          [username]
+        );
+        if (!taken.rowCount) break;
+        username = `${base.slice(0, 25)}.${Math.floor(Math.random() * 900) + 100}`;
+      }
+    } else {
+      const taken = await query(
+        'SELECT id FROM users WHERE username = $1 LIMIT 1',
+        [username]
+      );
+      if (taken.rowCount) {
+        throw new HttpError(409, 'That username is already taken');
+      }
     }
 
     const hash = await bcrypt.hash(String(password), 10);
@@ -45,7 +94,7 @@ router.post(
     await query(
       `INSERT INTO users (id, username, name, phone, password_hash)
        VALUES ($1, $2, $3, $4, $5)`,
-      [id, username, name, phone, hash]
+      [id, username, name, hasPhone ? phoneDigits : null, hash]
     );
     const { rows } = await query('SELECT * FROM users WHERE id = $1', [id]);
 
@@ -57,21 +106,31 @@ router.post(
 router.post(
   '/login',
   asyncHandler(async (req, res) => {
-    const identifier = String(req.body?.identifier || '').trim().toLowerCase();
+    const raw = String(
+      req.body?.identifier ?? req.body?.phone ?? ''
+    ).trim();
     const password = String(req.body?.password || '');
-    if (!identifier || !password) {
-      throw new HttpError(400, 'Enter your username and password');
+    if (!raw || !password) {
+      throw new HttpError(400, 'Enter your mobile number and password');
     }
 
+    const identifier = looksLikePhone(raw)
+      ? normalizePhone(raw)
+      : raw.toLowerCase();
+
     const { rows } = await query(
-      'SELECT * FROM users WHERE lower(username) = $1 OR phone = $1 LIMIT 1',
+      `SELECT * FROM users
+       WHERE phone = $1
+          OR lower(username) = $1
+          OR RIGHT(phone, 10) = RIGHT($1, 10)
+       LIMIT 1`,
       [identifier]
     );
     const user = rows[0];
-    if (!user) throw new HttpError(401, 'Invalid username or password');
+    if (!user) throw new HttpError(401, 'Invalid mobile number or password');
 
     const ok = await bcrypt.compare(password, user.password_hash);
-    if (!ok) throw new HttpError(401, 'Invalid username or password');
+    if (!ok) throw new HttpError(401, 'Invalid mobile number or password');
 
     res.json({ token: signToken(user), user: fullUser(user) });
   })

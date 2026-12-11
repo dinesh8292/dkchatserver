@@ -88,11 +88,19 @@ export function attachSockets(io) {
         if (!target.rowCount) return ack?.({ error: 'User not found' });
 
         const callType = type === 'video' ? 'video' : 'voice';
+        let isPrivate = Boolean(payload?.private);
+        if (chatId) {
+          const chatRow = await query(
+            'SELECT is_secret FROM chats WHERE id = $1',
+            [chatId]
+          );
+          if (chatRow.rows[0]?.is_secret) isPrivate = true;
+        }
         const callId = newId();
         await query(
-          `INSERT INTO calls (id, chat_id, caller_id, callee_id, type, status)
-           VALUES ($1, $2, $3, $4, $5, 'ringing')`,
-          [callId, chatId || null, uid, to, callType]
+          `INSERT INTO calls (id, chat_id, caller_id, callee_id, type, is_private, status)
+           VALUES ($1, $2, $3, $4, $5, $6, 'ringing')`,
+          [callId, chatId || null, uid, to, callType, isPrivate]
         );
         const { rows } = await query(
           'SELECT created_at FROM calls WHERE id = $1',
@@ -104,6 +112,7 @@ export function attachSockets(io) {
           callId,
           chatId: chatId || null,
           type: callType,
+          private: isPrivate,
           from: publicUser(user),
           createdAt: rows[0].created_at,
         });
@@ -113,6 +122,7 @@ export function attachSockets(io) {
             callId,
             chatId: chatId || null,
             type: callType,
+            private: isPrivate,
             peer: publicUser(user),
           },
         });

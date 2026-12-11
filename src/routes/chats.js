@@ -142,9 +142,13 @@ router.post(
   asyncHandler(async (req, res) => {
     const body = req.body || {};
     const type = body.type || 'group';
+    const secret = Boolean(body.secret);
 
     if (!['direct', 'group', 'channel', 'community'].includes(type)) {
       throw new HttpError(400, 'Invalid chat type');
+    }
+    if (secret && type !== 'direct') {
+      throw new HttpError(400, 'Secret chats are one-to-one only');
     }
 
     if (type === 'direct') {
@@ -155,12 +159,26 @@ router.post(
       if (await isBlocked(req.user.id, otherId))
         throw new HttpError(403, 'This user is not available');
 
+      if (secret) {
+        const peer = await query(
+          'SELECT public_key FROM users WHERE id = $1',
+          [otherId]
+        );
+        if (!peer.rowCount) throw new HttpError(404, 'User not found');
+        if (!peer.rows[0].public_key) {
+          throw new HttpError(
+            409,
+            'This contact has not opened dkchat on an updated app yet, so secret chats are unavailable.'
+          );
+        }
+      }
+
       const existing = await query(
         `SELECT c.id FROM chats c
          JOIN chat_members a ON a.chat_id = c.id AND a.user_id = $1
          JOIN chat_members b ON b.chat_id = c.id AND b.user_id = $2
-         WHERE c.type = 'direct' LIMIT 1`,
-        [req.user.id, otherId]
+         WHERE c.type = 'direct' AND c.is_secret = $3 LIMIT 1`,
+        [req.user.id, otherId, secret]
       );
       if (existing.rowCount) {
         return res.json({
@@ -171,9 +189,9 @@ router.post(
       const chat = await withTransaction(async (client) => {
         const id = newId();
         await client.query(
-          `INSERT INTO chats (id, type, name, created_by, is_public)
-           VALUES ($1, 'direct', NULL, $2, FALSE)`,
-          [id, req.user.id]
+          `INSERT INTO chats (id, type, name, created_by, is_public, is_secret)
+           VALUES ($1, 'direct', NULL, $2, FALSE, $3)`,
+          [id, req.user.id, secret]
         );
         const { rows } = await client.query(
           'SELECT * FROM chats WHERE id = $1',
